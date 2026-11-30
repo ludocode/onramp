@@ -74,6 +74,7 @@
     int isalnum(int);
     int isalpha(int);
     int isdigit(int);
+    int isspace(int);
 
     /* <stddef.h> */
     typedef int size_t; /* note: size_t is signed int for now because omC doesn't support unsigned. */
@@ -154,6 +155,22 @@ static int depth;
 // options
 static bool opt_nostddef;
 static bool opt_dump_macros;
+
+// current include guard state
+// these constants are assigned in main()
+// TODO we need a proper way to do constants in cci/0
+int guard_state_outside; // we are outside the include guard
+int guard_state_inside; // we are inside an opening #ifndef
+int guard_state_fail; // didn't match include guard pattern
+static int guard_state;
+static char* /*nullable*/ guard_macro;
+
+// table of include guards
+// TODO make this a hashtable
+static char** guards_filename;
+static char** guards_macro;
+size_t guards_capacity;
+size_t guards_count;
 
 
 
@@ -948,12 +965,31 @@ static void handle_ifdef(void) {
 static void handle_ifndef(void) {
     consume_horizontal_whitespace();
     consume_identifier();
+
+    if (guard_state == guard_state_outside) {
+        if (guard_macro) {
+            // second #ifndef block at top-level
+            guard_state = guard_state_fail;
+        }
+        if (!guard_macro) {
+            // TODO we need to check all the strdup() and other allocs in this
+            // file for out of memory errors
+            guard_macro = strdup(current_string);
+            guard_state = guard_state_inside;
+        }
+    }
+
     consume_end_of_line();
     handle_conditional(macro_find(current_string) == 0);
 }
 
 static void handle_endif(void) {
     consume_end_of_line();
+    if (depth == 1) {
+        if (guard_state == guard_state_inside) {
+            guard_state = guard_state_outside;
+        }
+    }
     if (depth == 0) {
         fatal("endif without if");
     }
@@ -1051,6 +1087,22 @@ static void expand_macro(void** macro) {
 
 static void preprocess(const char* new_filename, FILE* new_file) {
 
+    // search the table of include guards for this filename
+    size_t i = 0;
+    while (i < guards_count) {
+        if (0 == strcmp(*(guards_filename + i), new_filename)) {
+            if (macro_find(*(guards_macro + i))) {
+                // found an include guard! skip processing.
+                //fputs("Skipping include of: ", stdout);
+                //fputs(new_filename, stdout);
+                //fputs(" due to guard on: ", stdout);
+                //puts(*(macro_find(*(guards_macro + i)) + MACRO_NAME));
+                return;
+            }
+        }
+        i = (i + 1);
+    }
+
     // store previous file on the call stack
     FILE* old_file;
     char* old_filename;
@@ -1058,12 +1110,16 @@ static void preprocess(const char* new_filename, FILE* new_file) {
     int old_depth;
     char old_current_char;
     char old_next_scan_char;
+    int old_guard_state;
+    char* old_guard_macro;
     old_file = current_file;
     old_filename = current_filename;
     old_line = current_line;
     old_depth = depth;
     old_current_char = current_char;
     old_next_scan_char = next_scan_char;
+    old_guard_state = guard_state;
+    old_guard_macro = guard_macro;
 
     // setup the new file
     depth = 0;
@@ -1072,11 +1128,13 @@ static void preprocess(const char* new_filename, FILE* new_file) {
     current_line = 1;
     current_char = 0;
     next_scan_char = 0;
+    guard_state = guard_state_outside;
+    guard_macro = 0;
     emit_line_directive();
     next_char();
     next_char();
 
-    while (1) {
+    while (current_char) {
 
         /* Handle preprocessor directives (note that we don't bother to check
          * that we are at the beginning of a line) */
@@ -1089,8 +1147,24 @@ static void preprocess(const char* new_filename, FILE* new_file) {
                 next_char();
                 continue;
             }
-
             consume_identifier();
+
+            if (0 == strcmp(current_string, "ifndef")) {
+                handle_ifndef();
+                continue;
+            }
+            if (0 == strcmp(current_string, "endif")) {
+                handle_endif();
+                continue;
+            }
+
+            if (guard_state == guard_state_outside) {
+                // only #ifndef and #endif are allowed outside the include guard.
+                //fputs("Directive failed include guard on: ", stdout);
+                //puts(current_filename);
+                guard_state = guard_state_fail;
+            }
+
             if (0 == strcmp(current_string, "line")) {
                 handle_line();
                 continue;
@@ -1107,18 +1181,29 @@ static void preprocess(const char* new_filename, FILE* new_file) {
                 handle_ifdef();
                 continue;
             }
-            if (0 == strcmp(current_string, "ifndef")) {
-                handle_ifndef();
-                continue;
-            }
-            if (0 == strcmp(current_string, "endif")) {
-                handle_endif();
-                continue;
-            }
             if (0 == strcmp(current_string, "error")) {
                 fatal("#error directive reached.");
             }
             fatal("Unrecognized preprocessor directive.");
+        }
+
+        // Newlines are skipped. The character scanner emits them internally.
+        // Other spaces are emitted as-is.
+        if (isspace(current_char)) {
+            if (current_char != '\n') {
+                emit_char(current_char);
+            }
+            next_char();
+            continue;
+        }
+
+        // Anything else outside of #ifndef trips the include guard test.
+        if (guard_state == guard_state_outside) {
+            //fputs("Non-directive char ", stdout);
+            //putchar(current_char);
+            //fputs(" failed include guard on: ", stdout);
+            //puts(current_filename);
+            guard_state = guard_state_fail;
         }
 
         /* Expand identifiers */
@@ -1144,21 +1229,35 @@ static void preprocess(const char* new_filename, FILE* new_file) {
             continue;
         }
 
-        /* Stop at end of input */
-        if (current_char == 0) {
-            break;
-        }
-
-        /* Emit all other characters as-is (except for line endings, which the
-         * character scanner emits internally) */
-        if (current_char != '\n') {
-            emit_char(current_char);
-        }
+        // Anything else is an operator. Emit it as-is.
+        emit_char(current_char);
         next_char();
     }
 
     if (depth != 0) {
         fatal("Unclosed if; expected endif before end of file");
+    }
+
+    if (guard_macro) {
+        if (guard_state == guard_state_outside) {
+            // Success! The file has a valid include guard. Add it to the table.
+            //fputs("Matched include guard pattern on: ", stdout);
+            //fputs(current_filename, stdout);
+            //fputs(" with macro: ", stdout);
+            //puts(guard_macro);
+            if (guards_count == guards_capacity) {
+                fatal("Internal error: too many include guards.");
+            }
+            *(guards_filename + guards_count) = strdup(current_filename);
+            *(guards_macro + guards_count) = guard_macro;
+            guard_macro = 0;
+            guards_count = (guards_count + 1);
+        }
+    }
+
+    if (guard_macro) {
+        // We opened with #ifndef but failed to match the guard pattern.
+        free(guard_macro);
     }
 
     // restore previous file
@@ -1169,6 +1268,8 @@ static void preprocess(const char* new_filename, FILE* new_file) {
     depth = old_depth;
     current_char = old_current_char;
     next_scan_char = old_next_scan_char;
+    guard_state = old_guard_state;
+    guard_macro = old_guard_macro;
 }
 
 
@@ -1375,6 +1476,15 @@ int main(int argc, char** argv) {
     #ifdef __onramp_cpp_strip__
     true = 1;
     #endif
+
+    guard_state_outside = 1;
+    guard_state_inside = 2;
+    guard_state_fail = 3;
+
+    // TODO for now we just use a fixed size guard table.
+    guards_capacity = 64;
+    guards_filename = malloc(sizeof(char*) * guards_capacity);
+    guards_macro = malloc(sizeof(char*) * guards_capacity);
 
     initialize();
     parse_command_line(argc, argv);
