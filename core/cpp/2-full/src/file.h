@@ -1,7 +1,7 @@
 /*
  * The MIT License (MIT)
  *
- * Copyright (c) 2024 Fraser Heavy Software
+ * Copyright (c) 2024-2026 Fraser Heavy Software
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -45,11 +45,9 @@ typedef struct conditional_t {
  * State tracking whether this file has a standard include guard.
  */
 typedef enum guard_state_t {
-    guard_state_start,  // no tokens or directives have yet been seen
-    guard_state_ifndef, // `#ifndef` was seen in state `start`; macro was recorded
-    guard_state_define, // `#define` was seen with matching macro in state `ifndef`
-    guard_state_endif,  // matching `#endif` was seen in state `define`
-    guard_state_fail,   // file does not have an acceptable include guard
+    guard_state_outside, // we are outside the include guard
+    guard_state_inside, // we are inside an opening #ifndef
+    guard_state_fail, // didn't match include guard pattern
 } guard_state_t;
 
 /**
@@ -57,6 +55,7 @@ typedef enum guard_state_t {
  */
 typedef struct file_t {
     struct lexer_t* lexer;
+    string_t* filename;
 
     // The stack of conditionals in this file (i.e. `#if`, `#ifdef`)
     struct conditional_t* conditionals;

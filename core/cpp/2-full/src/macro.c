@@ -26,12 +26,13 @@
 
 #include <stdlib.h>
 
-#include "stream.h"
-#include "strings.h"
-#include "preprocess.h"
+#include "directive.h"
+#include "file.h"
 #include "hideset.h"
 #include "options.h"
-#include "directive.h"
+#include "preprocess.h"
+#include "stream.h"
+#include "strings.h"
 
 static table_t macros;
 
@@ -614,6 +615,13 @@ void macro_expand_stream(stream_t* stream, vector_t* /*nullable*/ output, bool h
         stream_consume(stream);
         //trace("  Macro expansion token is: "); token_print(token);
         //trace("  Stack is:\n"); stream_print_stack(stream);
+
+        // A non-whitespace token outside of the #ifndef block fails the
+        // include guard test.
+        if (file_current->guard_state == guard_state_outside && !token_is_whitespace(token)) {
+            trace("Non-directive non-whitespace \"%s\" failed include guard on: %s\n", token->value->bytes, file_current->filename->bytes);
+            file_current->guard_state = guard_state_fail;
+        }
 
         // Special handling for `defined`
         if (handle_defined && token_is_keyword(token, STR_DEFINED)) {

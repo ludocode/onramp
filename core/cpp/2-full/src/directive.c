@@ -1,7 +1,7 @@
 /*
  * The MIT License (MIT)
  *
- * Copyright (c) 2024-2025 Fraser Heavy Software
+ * Copyright (c) 2024-2026 Fraser Heavy Software
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -186,6 +186,48 @@ static void directive_conditional(stream_t* stream, token_t* command) {
         // TODO check for whitespace before calling this and warn if missing,
         // as of C99 (I think) it's required after `#if`
         stream_skip_horizontal_space(stream);
+
+        // Update include guard state
+        if (string_equal(command_str, STR_IFNDEF)) {
+            if (file_current->guard_state == guard_state_outside &&
+                    file->conditionals_count == 0)
+            {
+                if (file_current->guard_name) {
+                    // This is a second #ifndef block, fail
+                    //trace("Found redundant #ifndef outside of include guard.\n");
+                    file_current->guard_state = guard_state_fail;
+                } else {
+                    // Get the macro name
+                    stream_skip_horizontal_space(stream);
+                    token_t* macro = stream_peek(stream);
+                    if (macro->type == token_type_alphanumeric) {
+                        // We found the potential start of an include guard.
+                        //trace("Found opening #ifndef of include guard.\n");
+                        file_current->guard_state = guard_state_inside;
+                        file_current->guard_name = string_ref(macro->value);
+                    } else {
+                        // Compilation is about to fail because #ifndef is not
+                        // followed by a macro name, but we don't handle that
+                        // here.
+                        //trace("Include check found #ifndef followed by non-alphanumeric token.\n");
+                        file_current->guard_state = guard_state_fail;
+                    }
+                }
+            }
+        } else if (string_equal(command_str, STR_ENDIF)) {
+            if (file_current->guard_state == guard_state_inside &&
+                    file->conditionals_count == 1)
+            {
+                //trace("Found final #endif of include guard.\n");
+                file_current->guard_state = guard_state_outside;
+            }
+        } else {
+            // Any other directive outside of the include guard is a fail.
+            if (file_current->guard_state == guard_state_outside) {
+                //trace("Conditional #%s fails include guard.\n", command->value->bytes);
+                file_current->guard_state = guard_state_fail;
+            }
+        }
 
         // Manage conditional stack.
         if (string_equal(command_str, STR_IF) ||
@@ -423,6 +465,90 @@ static void directive_error_or_warning(stream_t* stream, token_t* directive, boo
     vector_destroy(&buffer);
 }
 
+static void directive_pragma(stream_t* stream) {
+    for (;;) {
+        token_t* token = stream_peek(stream);
+        if (token->type == token_type_newline)
+            break;
+        stream_consume(stream);
+    }
+}
+
+static void directive_command(stream_t* stream, token_t* command) {
+    string_t* command_str = command->value;
+
+    // conditionals (#if*, #elif*, #else, #endif)
+    if (directive_command_is_conditional(command_str)) {
+        directive_conditional(stream, command);
+        return;
+    }
+
+    // Only #ifndef and #endif are allowed outside the include guard.
+    if (file_current->guard_state == guard_state_outside) {
+        //trace("Non-conditional directive #%s failed include guard on: %s\n", command_str->bytes, file_current->filename->bytes);
+        file_current->guard_state = guard_state_fail;
+    }
+
+    // #define
+    if (string_equal(command_str, STR_DEFINE)) {
+        macro_parse(stream);
+        directive_parse_end_of_line(stream, command);
+        return;
+    }
+
+    // #undef
+    if (string_equal(command_str, STR_UNDEF)) {
+        directive_undef(stream, command);
+        return;
+    }
+
+    // #line
+    if (string_equal(command_str, STR_LINE)) {
+        directive_line(stream, command);
+        return;
+    }
+
+    // #include
+    if (string_equal(command_str, STR_INCLUDE)) {
+        directive_include(stream, command);
+        return;
+    }
+
+    // #include_next
+    if (string_equal(command_str, STR_INCLUDE_NEXT)) {
+        fatal_token(command, "#include_next is not yet implemented.");
+        return;
+    }
+
+    // #pragma
+    if (string_equal(command_str, STR_PRAGMA)) {
+        directive_pragma(stream);
+        return;
+    }
+
+    // #error
+    if (string_equal(command_str, STR_ERROR)) {
+        directive_error_or_warning(stream, command, true);
+        return;
+    }
+
+    // #warning
+    if (string_equal(command_str, STR_WARNING)) {
+        directive_error_or_warning(stream, command, false);
+        return;
+    }
+
+    // #embed
+    if (string_equal(command_str, STR_EMBED)) {
+        fatal_token(command, "#embed is not yet implemented.");
+        //directive_embed(stream);
+        return;
+    }
+
+    fatal_token(command, "Unrecognized preprocessor directive: %s.", command_str->bytes);
+
+}
+
 void directive_parse(stream_t* stream, token_t* directive) {
     assert(directive->type == token_type_directive);
     stream_skip_horizontal_space(stream);
@@ -447,45 +573,6 @@ void directive_parse(stream_t* stream, token_t* directive) {
     // requires whitespace in C99 and later but not in C89.
     stream_skip_horizontal_space(stream);
 
-    string_t* command_str = command->value;
-    if (string_equal(command_str, STR_DEFINE)) {
-        macro_parse(stream);
-        directive_parse_end_of_line(stream, command);
-    } else if (string_equal(command_str, STR_UNDEF)) {
-        directive_undef(stream, command);
-    } else if (string_equal(command_str, STR_LINE)) {
-        directive_line(stream, command);
-    } else if (string_equal(command_str, STR_INCLUDE)) {
-        directive_include(stream, command);
-    } else if (string_equal(command_str, STR_INCLUDE_NEXT)) {
-        fatal_token(command, "#include_next is not yet implemented.");
-    } else if (string_equal(command_str, STR_PRAGMA)) {
-        // TODO implement #pragma
-        goto ignore;
-        //directive_pragma(stream);
-    } else if (string_equal(command_str, STR_ERROR)) {
-        directive_error_or_warning(stream, command, true);
-    } else if (string_equal(command_str, STR_WARNING)) {
-        directive_error_or_warning(stream, command, false);
-    } else if (string_equal(command_str, STR_EMBED)) {
-        fatal_token(command, "#embed is not yet implemented.");
-        //directive_embed(stream);
-    } else if (directive_command_is_conditional(command_str)) {
-        directive_conditional(stream, command);
-    } else {
-        //token_print(command);
-        fatal_token(command, "Unrecognized preprocessor directive: %s.", command_str->bytes);
-    }
-
+    directive_command(stream, command);
     token_deref(command);
-    return;
-
-ignore:
-    token_deref(command);
-    for (;;) {
-        token_t* token = stream_peek(stream);
-        if (token->type == token_type_newline)
-            break;
-        stream_consume(stream);
-    }
 }

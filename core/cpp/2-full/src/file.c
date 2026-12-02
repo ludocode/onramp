@@ -1,7 +1,7 @@
 /*
  * The MIT License (MIT)
  *
- * Copyright (c) 2024 Fraser Heavy Software
+ * Copyright (c) 2024-2026 Fraser Heavy Software
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -34,6 +34,7 @@ file_t* file_current;
 file_t* file_new(string_t* filename, FILE* cfile, struct token_t* source) {
     file_t* file = malloc(sizeof(file_t));
     file->lexer = lexer_new_file(filename, cfile, source);
+    file->filename = string_ref(filename);
 
     file->conditionals_count = 0;
     file->conditionals_capacity = 4;
@@ -42,7 +43,7 @@ file_t* file_new(string_t* filename, FILE* cfile, struct token_t* source) {
         fatal("Out of memory.");
     }
 
-    file->guard_state = guard_state_start;
+    file->guard_state = guard_state_outside;
     file->guard_name = NULL;
 
     return file;
@@ -59,6 +60,7 @@ void file_delete(file_t* file) {
     }
     free(file->conditionals);
 
+    string_deref(file->filename);
     lexer_delete(file->lexer);
     free(file);
 }

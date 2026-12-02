@@ -1,7 +1,7 @@
 /*
  * The MIT License (MIT)
  *
- * Copyright (c) 2024-2025 Fraser Heavy Software
+ * Copyright (c) 2024-2026 Fraser Heavy Software
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -27,16 +27,17 @@
 #include <stdlib.h>
 #include <assert.h>
 
-#include "libo-vector.h"
+#include "directive.h"
 #include "emit.h"
 #include "file.h"
 #include "lexer.h"
-#include "token.h"
+#include "libo-otable.h"
+#include "libo-vector.h"
 #include "macro.h"
-#include "stream.h"
-#include "directive.h"
-#include "strings.h"
 #include "options.h"
+#include "stream.h"
+#include "strings.h"
+#include "token.h"
 
 /**
  * Maximum number of input files to keep open at a time.
@@ -58,11 +59,35 @@
  */
 static vector_t files;
 
+/**
+ * A file that was matched to an include guard, as an entry in the guards table.
+ */
+typedef struct guard_t {
+    string_t* filename;
+    string_t* macro;
+} guard_t;
+
+/**
+ * The table of seen include guards keyed by filename.
+ */
+static otable_t* guards;
+
 void preprocess_setup(void) {
     vector_init(&files);
+    guards = otable_new();
 }
 
 void preprocess_teardown(void) {
+    for (void** entry = otable_begin(guards); entry;
+            entry = otable_next(guards, entry))
+    {
+        guard_t* guard = *entry;
+        string_deref(guard->filename);
+        string_deref(guard->macro);
+        free(guard);
+    }
+    otable_delete(guards);
+
     assert(vector_is_empty(&files));
     vector_destroy(&files);
 }
@@ -84,6 +109,22 @@ static void preprocess_prepare_include(void) {
  * new file and then returns.
  */
 static void preprocess_include_file(string_t* filename, FILE* file, struct token_t* source) {
+
+    // check if we've seen an include guard for this file
+    uint32_t hash = string_hash(filename);
+    for (void** entry = otable_find(guards, hash); entry;
+            entry = otable_collision(guards, entry, hash))
+    {
+        guard_t* guard = *entry;
+        if (string_equal(guard->filename, filename)) {
+            // found an include guard! skip processing.
+            //trace("Skipping include of: %s due to guard on: %s\n", filename->bytes, guard->macro->bytes);
+            emit_newline_if_needed();
+            fclose(file);
+            return;
+        }
+    }
+
     if (file_current != NULL) {
         emit_pragma_file_push();
         vector_append(&files, file_current);
@@ -159,6 +200,18 @@ static void preprocess_run(stream_t* stream) {
         //trace("\npreprocessing token: "); token_print(token);
         if (token->type == token_type_end) {
             //trace("popping file %s %p\n", file_current->lexer->reader.filename->bytes, (void*)file_current);
+
+            if (file_current->guard_name) {
+                if (file_current->guard_state == guard_state_outside) {
+                    // Success! The file has a valid include guard. Add it to the table.
+                    //trace("Matched include guard pattern on: %s with macro: %s\n", file_current->filename->bytes, file_current->guard_name->bytes);
+                    guard_t* guard = malloc(sizeof(guard_t));
+                    guard->filename = string_ref(file_current->filename);
+                    guard->macro = string_ref(file_current->guard_name);
+                    otable_put(guards, guard, string_hash(guard->filename));
+                }
+            }
+
             file_delete(file_current);
 
             // Always end all include files in a newline. (Otherwise if a

@@ -1,7 +1,7 @@
 /*
  * The MIT License (MIT)
  *
- * Copyright (c) 2023-2025 Fraser Heavy Software
+ * Copyright (c) 2023-2026 Fraser Heavy Software
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -1253,10 +1253,7 @@ static void preprocess(const char* new_filename, FILE* new_file) {
             guard_macro = 0;
             guards_count = (guards_count + 1);
         }
-    }
 
-    if (guard_macro) {
-        // We opened with #ifndef but failed to match the guard pattern.
         free(guard_macro);
     }
 
