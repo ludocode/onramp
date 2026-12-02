@@ -111,17 +111,25 @@ static void preprocess_prepare_include(void) {
 static void preprocess_include_file(string_t* filename, FILE* file, struct token_t* source) {
 
     // check if we've seen an include guard for this file
+    bool guard_exists = false;
     uint32_t hash = string_hash(filename);
     for (void** entry = otable_find(guards, hash); entry;
             entry = otable_collision(guards, entry, hash))
     {
         guard_t* guard = *entry;
         if (string_equal(guard->filename, filename)) {
-            // found an include guard! skip processing.
-            //trace("Skipping include of: %s due to guard on: %s\n", filename->bytes, guard->macro->bytes);
-            emit_newline_if_needed();
-            fclose(file);
-            return;
+            if (macro_find(guard->macro)) {
+                // Found an include guard! Skip processing.
+                //trace("Skipping include of: %s due to guard on: %s\n", filename->bytes, guard->macro->bytes);
+                emit_newline_if_needed();
+                fclose(file);
+                return;
+            }
+            // The file has an include guard but it has been #undef'd (or it
+            // was never defined in the first place.)
+            //trace("Found include guard for: %s but macro: %s is not defined.\n", filename->bytes, guard->macro->bytes);
+            guard_exists = true;
+            break;
         }
     }
 
@@ -133,6 +141,13 @@ static void preprocess_include_file(string_t* filename, FILE* file, struct token
     lexer_current = file_current->lexer;
     emit_location_start(filename);
     //trace("pushed file %s %p\n", filename->bytes, (void*)file_current);
+
+    if (guard_exists) {
+        // This file is already in the guards table. In order to prevent a
+        // duplicate entry we cancel the include guard detection.
+        //trace("Disabling redundant guard detection of: %s\n", filename->bytes);
+        file_current->guard_state = guard_state_fail;
+    }
 }
 
 /*
