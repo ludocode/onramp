@@ -205,7 +205,7 @@ void instruction_emit(instruction_t* instruction) {
                 emit_char('%');
                 break;
             case argument_type_temporary:
-                emit_string(temporary_name(argument->number));
+                emit_temporary(argument->number);
                 break;
             case argument_type_number:
                 // Small numbers are printed in decimal for readability. Large

@@ -59,4 +59,6 @@ void emit_function(struct function_t* function);
  */
 void emit_source_location(struct token_t* /*nullable*/ token);
 
+void emit_temporary(int id);
+
 #endif

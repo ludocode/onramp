@@ -228,7 +228,7 @@ void emit_function(function_t* function) {
     // emit return value parameter (if indirect)
     if (function->return_temporary != TEMPORARY_INVALID) {
         emit_cstr("  param ");
-        emit_string(temporary_name(function->return_temporary));
+        emit_temporary(function->return_temporary);
         emit_char('\n');
     }
 
@@ -248,7 +248,7 @@ void emit_function(function_t* function) {
             } else {
                 temporary = symbol->temporary;
             }
-            emit_string(temporary_name(temporary));
+            emit_temporary(temporary);
         } else {
             emit_char('%'); // sentinel, param ignored
         }
@@ -256,7 +256,7 @@ void emit_function(function_t* function) {
     }
     if (function->variadic_temporary != -1) {
         emit_cstr("  varargs ");
-        emit_string(temporary_name(function->variadic_temporary));
+        emit_temporary(function->variadic_temporary);
         emit_char('\n');
     }
 
@@ -301,4 +301,14 @@ void emit_source_location(token_t* /*nullable*/ token) {
     token_ref(token);
     token_deref(current_location);
     current_location = token;
+}
+
+void emit_temporary(int id) {
+    string_t* name = temporary_name(id);
+    if (name) {
+        emit_string(name);
+    } else {
+        emit_char('%');
+        emit_number(id);
+    }
 }

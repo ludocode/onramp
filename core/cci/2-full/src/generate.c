@@ -48,7 +48,7 @@ function_t* current_function;
 block_t* current_block;
 
 static vector_t* temporary_list;
-static table_t* temporary_table;
+static table_t* temporary_table; // table of named temporaries.
 
 typedef struct temporary_t {
     table_entry_t entry;
@@ -61,7 +61,9 @@ void clear_temporaries(void) {
     for (size_t i = vector_count(temporary_list); i-- != 0;) {
         temporary_t* temporary = vector_at(temporary_list, i);
         //fprintf(stderr,"DELETING TEMPORARY %p %i %s\n", (void*)temporary,temporary->id, temporary->name->bytes);
-        string_deref(temporary->name);
+        if (temporary->name) {
+            string_deref(temporary->name);
+        }
         free(temporary);
     }
     vector_remove_all(temporary_list);
@@ -79,7 +81,7 @@ static temporary_t* find_temporary(const string_t* name) {
     return NULL;
 }
 
-string_t* temporary_name(int id) {
+string_t* /*nullable*/ temporary_name(int id) {
     assert(id != -1);
     temporary_t* temporary = vector_at(temporary_list, id);
     //fprintf(stderr,"TEMPORARY %i %s\n", temporary->id, temporary->name->bytes);
@@ -108,19 +110,25 @@ void generate_teardown(void) {
 /**
  * Creates a temporary.
  *
- * Takes ownership of name.
+ * Takes ownership of name if given.
  */
-temporary_t* temporary_new(string_t* name) {
+static temporary_t* temporary_new(string_t* /*nullable*/ name) {
     temporary_t* temporary = malloc(sizeof(temporary_t));
     temporary->name = name;
     temporary->id = vector_count(temporary_list);
     //fprintf(stderr,"CREATING TEMPORARY %p %i %s\n", (void*)temporary,temporary->id, name->bytes);
     vector_append(temporary_list, temporary);
-    table_put(temporary_table, &temporary->entry, string_hash(name));
+    if (name) {
+        table_put(temporary_table, &temporary->entry, string_hash(name));
+    }
     return temporary;
 }
 
 int generate_temporary(string_t* /*nullable*/ name) {
+    if (name == NULL) {
+        return temporary_new(NULL)->id;
+    }
+
     size_t name_length = name ? string_length(name) : 0;
 
     if (name) {
@@ -142,7 +150,7 @@ int generate_temporary(string_t* /*nullable*/ name) {
         string_deref(str);
     }
 
-    // Generate numbered temporary (with name suffix if provided)
+    // Generate numbered temporary with name suffix
     // (There is no chance of collision with user-defined names because user
     // identifiers cannot start with decimal.)
     char* cstr = malloc(1 + 16 + 1 + name_length);

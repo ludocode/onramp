@@ -77,9 +77,9 @@ typedef enum builtin_t {
 
 // TODO for lack of a better place to put this, it's here for now
 /**
- * Returns the name of the given temporary.
+ * Returns the name of the given temporary, or NULL if it is anonymous.
  */
-struct string_t* temporary_name(int id);
+struct string_t* /*nullable*/ temporary_name(int id);
 // TODO this also, need to move temporaries to separate file probably
 void clear_temporaries(void);
 

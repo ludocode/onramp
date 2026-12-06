@@ -46,7 +46,7 @@ void generate_teardown(void);
  *
  * The given name may be null, in which case one is generated (e.g. %1, %2,
  * etc.) If the name is already in use (for example due to shadowing), a number
- * will be appended (e.g. %x_2).
+ * will be prepended (e.g. %2_x).
  *
  * The id corresponding to the temporary is returned.
  */

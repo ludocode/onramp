@@ -204,7 +204,7 @@ void function_emit_variables(function_t* function) {
             emit_source_location(variable->token);
         }
         emit_cstr("  var ");
-        emit_string(temporary_name(variable->temporary));
+        emit_temporary(variable->temporary);
         emit_char(' ');
         emit_number(variable->size);
         emit_char(' ');
