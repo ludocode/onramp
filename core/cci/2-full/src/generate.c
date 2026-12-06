@@ -34,6 +34,7 @@
 #include "generate_ops.h"
 #include "generate_stmt.h"
 #include "instruction.h"
+#include "libo-otable.h"
 #include "libo-util.h"
 #include "node.h"
 #include "options.h"
@@ -48,16 +49,16 @@ function_t* current_function;
 block_t* current_block;
 
 static vector_t* temporary_list;
-static table_t* temporary_table; // table of named temporaries.
+static otable_t* temporary_table; // Table of named temporaries
 
 typedef struct temporary_t {
-    table_entry_t entry;
     int id;
     string_t* name;
 } temporary_t;
 
 void clear_temporaries(void) {
-    table_remove_all(temporary_table);
+    otable_remove_all(temporary_table);
+
     for (size_t i = vector_count(temporary_list); i-- != 0;) {
         temporary_t* temporary = vector_at(temporary_list, i);
         //fprintf(stderr,"DELETING TEMPORARY %p %i %s\n", (void*)temporary,temporary->id, temporary->name->bytes);
@@ -70,10 +71,11 @@ void clear_temporaries(void) {
 }
 
 static temporary_t* find_temporary(const string_t* name) {
-    for (table_entry_t* entry = table_bucket(temporary_table, string_hash(name));
-            entry; entry = table_entry_next(entry))
+    uint32_t hash = string_hash(name);
+    for (void** entry = otable_find(temporary_table, hash); entry;
+            entry = otable_collision(temporary_table, entry, hash))
     {
-        temporary_t* temporary = (temporary_t*)entry;
+        temporary_t* temporary = *entry;
         if (string_equal(temporary->name, name)) {
             return temporary;
         }
@@ -97,13 +99,15 @@ static void generate_initializer(node_t* variable);
 void generate_setup(void) {
     temporary_list = vector_new();
     vector_reserve(temporary_list, 128);
-    temporary_table = table_new();
-    table_reserve_bits(temporary_table, 7); // start with 128 buckets
+    temporary_table = otable_new();
+
+    // Start with 128 buckets, enough for 64 named temporaries
+    otable_reserve_bits(temporary_table, 7);
 }
 
 void generate_teardown(void) {
     clear_temporaries();
-    table_delete(temporary_table);
+    otable_delete(temporary_table);
     vector_delete(temporary_list);
 }
 
@@ -119,7 +123,7 @@ static temporary_t* temporary_new(string_t* /*nullable*/ name) {
     //fprintf(stderr,"CREATING TEMPORARY %p %i %s\n", (void*)temporary,temporary->id, name->bytes);
     vector_append(temporary_list, temporary);
     if (name) {
-        table_put(temporary_table, &temporary->entry, string_hash(name));
+        otable_put(temporary_table, temporary, string_hash(name));
     }
     return temporary;
 }
