@@ -201,8 +201,10 @@ void record_add(record_t* record, token_t* /*nullable*/ token, type_t* type) {
 }
 
 type_t* record_find(record_t* record, const string_t* name, unsigned* out_offset) {
-    if (!record->is_defined)
+    if (!record->is_defined) {
+        assert(false);
         fatal("Internal error: Cannot call record_find() on incomplete record.");
+    }
 
     for (table_entry_t* entry = table_bucket(&record->member_map, string_hash(name));
             entry; entry = table_entry_next(entry))

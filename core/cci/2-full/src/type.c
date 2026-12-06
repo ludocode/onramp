@@ -33,6 +33,32 @@
 #include "scope.h"
 #include "token.h"
 
+// Base types are memoized in this array.
+static vector_t* base_types;
+static type_t* type_new_base_impl(base_t base);
+
+void type_setup(void) {
+    base_types = vector_new();
+    vector_reserve(base_types, (size_t)BASE_COUNT);
+    for (size_t i = 0; i < (size_t)BASE_COUNT; ++i) {
+        if (i == (size_t)BASE_RECORD || i == (size_t)BASE_ENUM) {
+            vector_append(base_types, NULL);
+        } else {
+            vector_append(base_types, type_new_base_impl((base_t)i));
+        }
+    }
+}
+
+void type_teardown(void) {
+    for (size_t i = 0; i < (size_t)BASE_COUNT; ++i) {
+        type_t* type = vector_at(base_types, i);
+        if (type) {
+            type_deref(type);
+        }
+    }
+    vector_delete(base_types);
+}
+
 static type_t* type_clone(type_t* type) {
     type_t* clone = malloc(sizeof(type_t));
     memcpy(clone, type, sizeof(*clone));
@@ -63,7 +89,7 @@ static type_t* type_clone(type_t* type) {
     return clone;
 }
 
-type_t* type_new_base(base_t base) {
+static type_t* type_new_base_impl(base_t base) {
     type_t* type = calloc(1, sizeof(type_t));
     if (type == NULL) {
         fatal("Out of memory.");
@@ -72,6 +98,15 @@ type_t* type_new_base(base_t base) {
     type->is_declarator = false;
     type->base = base;
     return type;
+}
+
+type_t* type_new_base(base_t base) {
+    assert(base != BASE_RECORD);
+    assert(base != BASE_ENUM);
+
+    // Return the memoized type
+    assert((size_t)base < BASE_COUNT);
+    return type_ref(vector_at(base_types, (size_t)base));
 }
 
 type_t* type_new_declarator(declarator_t declarator) {
@@ -86,13 +121,13 @@ type_t* type_new_declarator(declarator_t declarator) {
 }
 
 type_t* type_new_record(record_t* record) {
-    type_t* type = type_new_base(BASE_RECORD);
+    type_t* type = type_new_base_impl(BASE_RECORD);
     type->record = record;
     return type;
 }
 
 type_t* type_new_enum(enum_t* enum_) {
-    type_t* type = type_new_base(BASE_ENUM);
+    type_t* type = type_new_base_impl(BASE_ENUM);
     type->enum_ = enum_ref(enum_);
     return type;
 }
@@ -183,7 +218,9 @@ void type_deref(type_t* type) {
     } else {
         switch (type->base) {
             case BASE_ENUM:
-                enum_deref(type->enum_);
+                if (type->enum_) {
+                    enum_deref(type->enum_);
+                }
                 break;
             default:
                 break;
@@ -243,6 +280,7 @@ static void type_base_print(const type_t* type) {
             }
             break;
         case BASE_VA_LIST: fputs("va_list", stdout); break;
+        case BASE_COUNT: fatal("Internal error: invalid base print"); break;
     }
 }
 
@@ -489,6 +527,10 @@ size_t base_size(base_t base) {
         case BASE_RECORD:
             // should be handled in type_size()
             fatal("Internal error: cannot take the base size of a record.");
+            break;
+
+        case BASE_COUNT:
+            fatal("Internal error: invalid base size");
             break;
     }
     fatal("Internal error: end of base_size() unreachable.");
@@ -795,7 +837,7 @@ bool type_is_flexible_array(type_t* type) {
 }
 
 static void type_add_builtin(const char* cname, base_t base) {
-    type_t* type = type_new_base(base);
+    type_t* type = type_new_base_impl(base);
     token_t* token = token_new_builtin(cname);
     scope_add_type(scope_global, NAMESPACE_TYPEDEF, token, type);
     token_deref(token);

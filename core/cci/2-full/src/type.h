@@ -52,7 +52,7 @@ typedef enum declarator_t {
 typedef enum base_t {
 
     // primitive base types
-    BASE_VOID,
+    BASE_VOID = 0,
     BASE_BOOL,
     // Note that `char` and `signed char` are distinct types in C even though
     // `char` is signed. This differs from other types, where for example `int`
@@ -79,6 +79,8 @@ typedef enum base_t {
 
     // special base types
     BASE_VA_LIST,
+
+    BASE_COUNT,
 
 } base_t;
 
@@ -134,6 +136,9 @@ typedef struct type_t {
         };
     };
 } type_t;
+
+void type_setup(void);
+void type_teardown(void);
 
 type_t* type_new_base(base_t element);
 type_t* type_new_declarator(declarator_t declarator);

@@ -106,6 +106,7 @@ int main(int argc, char** argv) {
     options_resolve();
 
     strings_setup();
+    type_setup();
     scope_setup();
     parse_decl_setup();
     parse_expr_setup();
@@ -130,6 +131,7 @@ int main(int argc, char** argv) {
     parse_expr_teardown();
     parse_decl_teardown();
     scope_teardown();
+    type_teardown();
     strings_teardown();
 
     options_teardown();
