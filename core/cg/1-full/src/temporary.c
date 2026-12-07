@@ -26,81 +26,160 @@
 
 #include <stdlib.h>
 
+#include "libo-error.h"
 #include "libo-otable.h"
 #include "libo-string.h"
+#include "libo-util.h"
 #include "libo-vector.h"
 
-static table_t* temporary_table;
-static size_t temporary_last_anonymous_id;
+#define TEMPORARY_IDS_INITIAL_CAPACITY 1024
+#define TEMPORARY_NAMES_INITIAL_CAPACITY_BITS 7
 
-// Takes ownership of name
-static temporary_t* temporary_new(string_t* name) {
+// Amount vector is allowed to grow when parsing a new anonymous temporary
+#define TEMPORARY_IDS_EXTRA_CAPACITY 128
+
+static vector_t* temporary_ids; // vector of anonymous temporaries
+static otable_t* temporary_names; // table of named temporaries
+
+static temporary_t* temporary_new(void) {
     temporary_t* temporary = calloc(1, sizeof(temporary_t));
-    temporary->name = name;
     temporary->interval_start = TEMPORARY_INTERVAL_INVALID;
     temporary->interval_end = TEMPORARY_INTERVAL_INVALID;
     return temporary;
 }
 
 static void temporary_delete(temporary_t* temporary) {
-    string_deref(temporary->name);
+    if (temporary->name_opt) {
+        string_deref(temporary->name_opt);
+    }
     free(temporary);
 }
 
 temporary_t* temporary_new_anonymous(void) {
 
-    // Generate a name for the temporary. We give it a number starting at the
-    // current temporary count in order to avoid collisions.
-    if (temporary_last_anonymous_id < table_count(temporary_table)) {
-        temporary_last_anonymous_id = table_count(temporary_table);
-    }
+    // Give it the next id in the vector that doesn't collide with a named
+    // temporary. (We have to check names because an anonymous temporary with a
+    // number might have been treated as a named temporary before the vector
+    // could grow to accomodate it.)
+    size_t id = vector_count(temporary_ids);
     for (;;) {
         char cname[16];
-        sprintf(cname, "%%%zu", ++temporary_last_anonymous_id);
+        sprintf(cname, "%%%zu", id);
+        // TODO it's expensive to create an intern string here, don't need it
         string_t* name = string_intern_cstr(cname);
+        uint32_t hash = string_hash(name);
 
-        // make sure it doesn't already exist
-        bool exists = false;
-        for (table_entry_t* entry = table_bucket(temporary_table, string_hash(name));
-                entry; entry = table_entry_next(entry))
+        bool found = false;
+        for (void** entry = otable_find(temporary_names, hash); entry;
+                entry = otable_collision(temporary_names, entry, hash))
         {
-            temporary_t* temporary = (temporary_t*)entry;
-            if (string_equal(temporary->name, name)) {
-                string_deref(name);
-                exists = true;
+            temporary_t* temporary = (temporary_t*)*entry;
+            if (string_equal(temporary->name_opt, name)) {
+                // This id is already in use by a named temporary.
+                found = true;
                 break;
             }
         }
-        if (exists) {
+        string_deref(name);
+
+        if (found) {
+            ++id;
             continue;
         }
 
-        // create the temporary
-        temporary_t* temporary = temporary_new(name);
-        table_put(temporary_table, &temporary->entry, string_hash(name));
-        return temporary;
+        // This id is not in use.
+        break;
     }
+
+    // Append NULLs until the vector is large enough to fit the temporary
+    // TODO we need a way to extend a vector
+    while (vector_count(temporary_ids) < id) {
+        vector_append(temporary_ids, NULL);
+    }
+
+    // Create the temporary
+    temporary_t* temporary = temporary_new();
+    temporary->id = id;
+    vector_append(temporary_ids, temporary);
+    return temporary;
 }
 
 temporary_t* temporary_find_or_create_impl(const char* cname, bool* found) {
+    // TODO it's expensive to create an intern string here, usually don't need it
     string_t* name = string_intern_cstr(cname);
+    uint32_t hash = string_hash(name);
+    //printf("Find or create temporary %s\n", cname);
 
-    for (table_entry_t* entry = table_bucket(temporary_table, string_hash(name));
-            entry; entry = table_entry_next(entry))
+    // Search the temporary table for a temporary with this name. (We have to
+    // search names first because an anonymous temporary with a number might
+    // have been treated as a named temporary before the vector could grow to
+    // accomodate it.)
+    for (void** entry = otable_find(temporary_names, hash); entry;
+            entry = otable_collision(temporary_names, entry, hash))
     {
-        temporary_t* temporary = (temporary_t*)entry;
-        if (string_equal(temporary->name, name)) {
-            //printf("Found temporary \"%s\" -> \"%s\"\n", cname, temporary->name->bytes);
+        temporary_t* temporary = (temporary_t*)*entry;
+        if (!temporary->name_opt) {
+            fatal("unnamed temporary in name table?");
+        }
+        //printf("Collision chain temporary %p\n", (void*)temporary);
+        if (string_equal(temporary->name_opt, name)) {
+            //printf("Found named temporary %p %s\n", (void*)temporary, temporary->name_opt->bytes);
             *found = true;
             string_deref(name);
             return temporary;
         }
     }
 
+    // Check if this is an anonymous temporary. If it parses into an integer,
+    // we can store it as an id instead of a string so it will use less memory
+    // and temporary lookups will be faster.
+    if (cname[0] == '%') {
+        char* end;
+        long sid = strtol(cname + 1, &end, 10);
+        if (*end == 0 && sid >= 0) {
+            size_t id = (size_t)sid;
+
+            // We have a limit on the growth of the temporary vector. A
+            // temporary with a huge number like %2000000000 will be treated as
+            // a named temporary.
+            if (id <= vector_capacity(temporary_ids) + TEMPORARY_IDS_EXTRA_CAPACITY) {
+
+                // We've found an anonymous temporary that can fit in our
+                // vector. We don't need the name anymore.
+                string_deref(name);
+
+                // Append NULLs until the vector is large enough to fit the temporary
+                // TODO we need a way to extend a vector
+                while (vector_count(temporary_ids) < id + 1) {
+                    vector_append(temporary_ids, NULL);
+                }
+
+                // If the temporary already exists, return it
+                temporary_t* temporary = vector_at(temporary_ids, id);
+                if (temporary) {
+                    //printf("Found anonymous temporary %p %s\n", (void*)temporary, cname);
+                    *found = true;
+                    return temporary;
+                }
+
+                // Create it
+                *found = false;
+                temporary = temporary_new();
+                temporary->id = id;
+                vector_set(temporary_ids, id, temporary);
+                //printf("Created anonymous temporary %p %s\n", (void*)temporary, cname);
+                return temporary;
+            }
+        }
+    }
+
+    // Otherwise this is a new named temporary.
     *found = false;
-    temporary_t* temporary = temporary_new(name);
-    //printf("Creating temporary \"%s\" -> \"%s\"\n", cname, temporary->name->bytes);
-    table_put(temporary_table, &temporary->entry, string_hash(name));
+    temporary_t* temporary = temporary_new();
+    temporary->name_opt = name;
+    temporary->id = SIZE_MAX;
+    //printf("Created named temporary %p %s\n", (void*)temporary, temporary->name_opt->bytes);
+    otable_put(temporary_names, temporary, hash);
     return temporary;
 }
 
@@ -119,34 +198,59 @@ temporary_t* temporary_create(const char* cname) {
 }
 
 void temporaries_setup(void) {
-    temporary_table = table_new();
+    temporary_names = otable_new();
+    otable_reserve_bits(temporary_names, TEMPORARY_NAMES_INITIAL_CAPACITY_BITS);
+
+    temporary_ids = vector_new();
+    vector_reserve(temporary_ids, TEMPORARY_IDS_INITIAL_CAPACITY);
 }
 
 void temporaries_teardown(void) {
     temporaries_clear();
-    table_delete(temporary_table);
+    otable_delete(temporary_names);
+    vector_delete(temporary_ids);
 }
 
 void temporaries_clear(void) {
-    for (table_entry_t** bucket = table_first_bucket(temporary_table); bucket;
-            bucket = table_next_bucket(temporary_table, bucket))
+
+    // Delete all named temporaries
+    for (void** entry = otable_begin(temporary_names); entry;
+            entry = otable_next(temporary_names, entry))
     {
-        for (table_entry_t* entry = *bucket; entry;) {
-            table_entry_t* next = table_entry_next(entry);
-            temporary_delete((temporary_t*)entry);
-            entry = next;
+        temporary_delete((temporary_t*)*entry);
+    }
+    otable_remove_all(temporary_names);
+
+    // Delete all anonymous temporaries
+    size_t count = vector_count(temporary_ids);
+    for (size_t i = 0; i < count; ++i) {
+        temporary_t* temporary = vector_at(temporary_ids, i);
+        if (temporary) {
+            temporary_delete(temporary);
         }
     }
-    table_remove_all(temporary_table);
-    temporary_last_anonymous_id = 0;
+    vector_remove_all(temporary_ids);
 }
 
-void temporaries_list_all(vector_t* temporaries) {
-    for (table_entry_t** bucket = table_first_bucket(temporary_table); bucket;
-            bucket = table_next_bucket(temporary_table, bucket))
+void temporaries_list_all(vector_t* all_temporaries) {
+    assert(vector_is_empty(all_temporaries));
+
+    vector_reserve(all_temporaries,
+            vector_count(temporary_ids) + otable_count(temporary_names));
+
+    // Append all named temporaries
+    for (void** entry = otable_begin(temporary_names); entry;
+            entry = otable_next(temporary_names, entry))
     {
-        for (table_entry_t* entry = *bucket; entry; entry = table_entry_next(entry)) {
-            vector_append(temporaries, entry);
+        vector_append(all_temporaries, *entry);
+    }
+
+    // Append all anonymous temporaries
+    size_t count = vector_count(temporary_ids);
+    for (size_t i = 0; i < count; ++i) {
+        temporary_t* temporary = vector_at(temporary_ids, i);
+        if (temporary) {
+            vector_append(all_temporaries, temporary);
         }
     }
 }
@@ -169,7 +273,7 @@ int temporary_compare_live_interval(const void* vleft, const void* vright) {
     return 0;
 }
 
-void temporaries_print_table(struct otable_t* table) {
+void temporaries_print_table(otable_t* table) {
     if (otable_is_empty(table)) {
         fputs(" (none)", stdout);
         return;
@@ -180,6 +284,11 @@ void temporaries_print_table(struct otable_t* table) {
     {
         temporary_t* temporary = *entry;
         putchar(' ');
-        fputs(temporary->name->bytes, stdout);
+        if (temporary->name_opt) {
+            fputs(temporary->name_opt->bytes, stdout);
+        } else {
+            fputc('%', stdout);
+            fputd((int)temporary->id, stdout);
+        }
     }
 }

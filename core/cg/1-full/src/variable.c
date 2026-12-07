@@ -28,10 +28,11 @@
 
 #include "libo-string.h"
 #include "libo-vector.h"
+#include "temporary.h"
 
 static vector_t* variables;
 
-variable_t* variable_create(string_t* name, size_t size, size_t alignment) {
+variable_t* variable_create(temporary_t* temporary, size_t size, size_t alignment) {
     variable_t* variable = malloc(sizeof(variable_t));
     variable->id = vector_count(variables);
     variable->size = size;
@@ -57,11 +58,17 @@ variable_t* variable_create(string_t* name, size_t size, size_t alignment) {
     // with any generated names) but we don't bother to check because it's only
     // used for debug output.
     // TODO probably should check that it is unique
-    const char* cname = name->bytes;
-    while (*cname == '%') {
-        ++cname;
+    if (temporary->name_opt) {
+        const char* cname = temporary->name_opt->bytes;
+        while (*cname == '%') {
+            ++cname;
+        }
+        variable->name = string_intern_cstr(cname);
+    } else {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%zu", temporary->id);
+        variable->name = string_intern_cstr(buf);
     }
-    variable->name = string_intern_cstr(cname);
 
     variable->offset = 0;
     vector_append(variables, variable);

@@ -619,7 +619,7 @@ void macro_expand_stream(stream_t* stream, vector_t* /*nullable*/ output, bool h
         // A non-whitespace token outside of the #ifndef block fails the
         // include guard test.
         if (file_current->guard_state == guard_state_outside && !token_is_whitespace(token)) {
-            trace("Non-directive non-whitespace \"%s\" failed include guard on: %s\n", token->value->bytes, file_current->filename->bytes);
+            //trace("Non-directive non-whitespace \"%s\" failed include guard on: %s\n", token->value->bytes, file_current->filename->bytes);
             file_current->guard_state = guard_state_fail;
         }
 

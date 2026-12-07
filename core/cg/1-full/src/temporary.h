@@ -28,7 +28,6 @@
 #include <stdbool.h>
 
 #include "libo-string.h"
-#include "libo-table.h"
 
 struct block_t;
 struct instruction_t;
@@ -42,8 +41,8 @@ struct vector_t;
 #define TEMPORARY_INTERVAL_INVALID ((size_t)-1)
 
 typedef struct temporary_t {
-    table_entry_t entry;
-    struct string_t* name;
+    size_t id; // unused if name is not NULL
+    struct string_t* /*nullable*/ name_opt;
 
     // After register allocation, each used temporary is assigned a register
     // and/or a variable. A temporary may be assigned both if it lives in a
@@ -78,7 +77,7 @@ temporary_t* temporary_new_anonymous(void);
  * Finds the given temporary, or inserts it into the temporary table if it
  * doesn't exist.
  */
-temporary_t* temporary_find_or_create(const char* name);
+temporary_t* temporary_find_or_create(const char* cname);
 
 /**
  * Creates a temporary with the given name, ensuring that it doesn't already
@@ -112,9 +111,23 @@ static inline size_t temporary_interval_length(temporary_t* temporary) {
     return temporary->interval_end - temporary->interval_start;
 }
 
+/**
+ * In tables keyed by temporaries, the hash of the temporary is just the
+ * pointer to it.
+ *
+ * (The only exception is the named temporaries table which uses the string
+ * hash instead of this.)
+ */
+#ifndef __onramp_cpp_omc__
+    #ifndef DEBUG
+        #define temporary_hash(temporary) ((uint32_t)(uintptr_t)(temporary))
+    #endif
+#endif
+#ifndef temporary_hash
 static inline uint32_t temporary_hash(temporary_t* temporary) {
-    return string_hash(temporary->name);
+    return (uint32_t)temporary;
 }
+#endif
 
 void temporaries_print_table(struct otable_t* table);
 

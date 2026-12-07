@@ -329,7 +329,7 @@ static void parse_param(symbol_t* symbol) {
     }
 
     // create a variable
-    variable_t* variable = variable_create(temporary->name, 4, 4);
+    variable_t* variable = variable_create(temporary, 4, 4);
     symbol_add_substitution(symbol, temporary, variable);
 
     // If we have more than four params, this parameter will be passed on the
@@ -352,7 +352,7 @@ static void parse_varargs(symbol_t* symbol) {
     // Create a synthetic variable that refers to the first variadic parameter.
     // Nothing can load or store this directly; it's just used for
     // substitution.
-    variable_t* variable = variable_create(temporary->name, 0, 0);
+    variable_t* variable = variable_create(temporary, 0, 0);
     symbol_add_substitution(symbol, temporary, variable);
 
     // Assign its offset.
@@ -381,7 +381,7 @@ static void parse_var(symbol_t* symbol) {
     }
 
     // TODO pass in the name of the variable
-    variable_t* variable = variable_create(temporary->name, argument_number(size),
+    variable_t* variable = variable_create(temporary, argument_number(size),
             (alignment->type == argument_type_sentinel) ? 0 : argument_number(alignment));
     #ifdef LOG_REGISTER_ALLOCATOR
     printf("Generated var for temporary %s variable $%s\n",

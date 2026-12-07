@@ -158,10 +158,17 @@ static void emit_argument(argument_t* argument) {
             // This only exists for debugging purposes.
             emit_char('%');
             break;
-        case argument_type_temporary:
+        case argument_type_temporary: {
             // This only exists for debugging purposes.
-            emit_string(argument_temporary(argument)->name);
+            temporary_t* temporary = argument_temporary(argument);
+            if (temporary->name_opt) {
+                emit_string(temporary->name_opt);
+            } else {
+                emit_char('%');
+                emit_uint((uint32_t)temporary->id);
+            }
             break;
+        }
         case argument_type_register:
             emit_register(argument->number);
             break;

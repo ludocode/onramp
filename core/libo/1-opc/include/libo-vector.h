@@ -60,6 +60,17 @@ void vector_delete(vector_t* vector);
 
 #ifndef __onramp_cpp_omc__
     #ifndef DEBUG
+        #define vector_capacity(vector) ((vector)->capacity)
+    #endif
+#endif
+#ifndef vector_capacity
+    static inline size_t vector_capacity(const vector_t* vector) {
+        return vector->capacity;
+    }
+#endif
+
+#ifndef __onramp_cpp_omc__
+    #ifndef DEBUG
         #define vector_is_empty(vector) ((vector)->count == 0)
     #endif
 #endif
